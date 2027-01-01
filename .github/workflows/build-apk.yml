@@ -1,35 +1,39 @@
 name: Build NEXUS APK
 
 on:
-workflow_dispatch:
-push:
-paths:
-- ‘NEXUS-Android-Project-Liquid-Glass.zip’
-- ‘.github/workflows/build-apk.yml’
+  workflow_dispatch:
+  push:
+    paths:
+      - 'NEXUS-Android-Project-Liquid-Glass.zip'
+      - '.github/workflows/build-apk.yml'
 
 jobs:
-build:
-runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-latest
 
-steps:
-  - name: Checkout
-    uses: actions/checkout@v4
-  - name: Setup Java
-    uses: actions/setup-java@v4
-    with:
-      distribution: temurin
-      java-version: '17'
-  - name: Extract project
-    run: |
-      unzip -q NEXUS-Android-Project-Liquid-Glass.zip
-      chmod +x android-vision-main/gradlew
-  - name: Build APK
-    working-directory: android-vision-main
-    run: ./gradlew --no-daemon assembleDebug
-  - name: Upload APK
-    uses: actions/upload-artifact@v4
-    with:
-      name: NEXUS-APK
-      path: android-vision-main/app/build/outputs/apk/debug/*.apk
-      if-no-files-found: error
-      retention-days: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Extract project
+        run: |
+          unzip -q NEXUS-Android-Project-Liquid-Glass.zip
+          chmod +x android-vision-main/gradlew
+
+      - name: Build APK
+        working-directory: android-vision-main
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-APK
+          path: android-vision-main/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
