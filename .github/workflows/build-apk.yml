@@ -1,47 +1,117 @@
-      - name: Extract NEXUS project
-        shell: bash
-        run: |
-          set -euo pipefail
+name: Build Android APK
 
-          echo "Searching for NEXUS project ZIP..."
+on:
+workflow_dispatch:
+push:
+branches:
+- main
+tags:
+- “v*”
 
-          mapfile -t ZIP_FILES < <(
-            find . -maxdepth 1 -type f -iname '*.zip'
-          )
+permissions:
+contents: write
 
-          if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
-            echo "::error::No ZIP file found in repository root."
-            ls -la
-            exit 1
-          fi
+concurrency:
+group: nexus-build-${{ github.ref }}
+cancel-in-progress: true
 
-          if [ "${#ZIP_FILES[@]}" -gt 1 ]; then
-            echo "::error::Multiple ZIP files found. Keep only the NEXUS project ZIP in the repository root."
-            printf '%s\n' "${ZIP_FILES[@]}"
-            exit 1
-          fi
+jobs:
+build:
+name: Build NEXUS APK
+runs-on: ubuntu-latest
+timeout-minutes: 45
 
-          ZIP_FILE="${ZIP_FILES[0]}"
-
-          echo "Found: $ZIP_FILE"
-
-          mkdir -p "$RUNNER_TEMP/nexus-source"
-          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/nexus-source"
-
-          mapfile -t WRAPPERS < <(
-            find "$RUNNER_TEMP/nexus-source" -type f -name gradlew
-          )
-
-          if [ "${#WRAPPERS[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one gradlew file."
-            exit 1
-          fi
-
-          GRADLEW="${WRAPPERS[0]}"
-          PROJECT_DIR="$(dirname "$GRADLEW")"
-
-          chmod +x "$GRADLEW"
-
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "NEXUS project located successfully!"
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v4
+  - name: Set up Java 17
+    uses: actions/setup-java@v4
+    with:
+      distribution: temurin
+      java-version: "17"
+  - name: Set up Android SDK
+    uses: android-actions/setup-android@v4
+  - name: Install Android SDK 37
+    shell: bash
+    run: |
+      set -euo pipefail
+      sdkmanager "platforms;android-37.0"
+      SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+      if [ -d "$SDK_ROOT/platforms/android-37.0" ] && \
+         [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
+        ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
+      fi
+  - name: Locate and extract NEXUS project
+    shell: bash
+    run: |
+      set -euo pipefail
+      mapfile -t ZIP_FILES < <(
+        find . -maxdepth 1 -type f -iname '*.zip'
+      )
+      if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
+        echo "::error::Expected exactly one project ZIP in repository root."
+        ls -lah
+        exit 1
+      fi
+      ZIP_FILE="${ZIP_FILES[0]}"
+      echo "Found project archive: $ZIP_FILE"
+      mkdir -p "$RUNNER_TEMP/nexus-source"
+      unzip -q "$ZIP_FILE" \
+        -d "$RUNNER_TEMP/nexus-source"
+      mapfile -t WRAPPERS < <(
+        find "$RUNNER_TEMP/nexus-source" \
+          -type f -name gradlew
+      )
+      if [ "${#WRAPPERS[@]}" -ne 1 ]; then
+        echo "::error::Expected exactly one Gradle wrapper."
+        exit 1
+      fi
+      GRADLEW="${WRAPPERS[0]}"
+      PROJECT_DIR="$(dirname "$GRADLEW")"
+      if [ ! -f "$PROJECT_DIR/settings.gradle.kts" ] && \
+         [ ! -f "$PROJECT_DIR/settings.gradle" ]; then
+        echo "::error::Gradle settings file missing."
+        exit 1
+      fi
+      chmod +x "$GRADLEW"
+      echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+      echo "NEXUS project found successfully."
+  - name: Set up Gradle
+    uses: gradle/actions/setup-gradle@v4
+  - name: Build NEXUS APK
+    shell: bash
+    run: |
+      set -euo pipefail
+      cd "$PROJECT_DIR"
+      ./gradlew \
+        --no-daemon \
+        --stacktrace \
+        assembleDebug
+  - name: Verify APK
+    shell: bash
+    run: |
+      set -euo pipefail
+      APK_DIR="$PROJECT_DIR/app/build/outputs/apk/debug"
+      mapfile -t APKS < <(
+        find "$APK_DIR" -maxdepth 1 -type f -name '*.apk'
+      )
+      if [ "${#APKS[@]}" -eq 0 ]; then
+        echo "::error::No APK generated."
+        exit 1
+      fi
+      echo "NEXUS APK successfully generated:"
+      ls -lh "${APKS[@]}"
+  - name: Upload NEXUS APK
+    uses: actions/upload-artifact@v4
+    with:
+      name: NEXUS-APK
+      path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+      if-no-files-found: error
+      retention-days: 30
+  - name: Publish public GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: softprops/action-gh-release@v2
+    with:
+      name: NEXUS ${{ github.ref_name }}
+      generate_release_notes: true
+      files: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
