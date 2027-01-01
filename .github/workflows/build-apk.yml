@@ -29,12 +29,21 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
-        with:
-          cmdline-tools-version: 15859902
-          packages: platform-tools
 
-      - name: Install Android platform
-        run: sdkmanager "platforms;android-37"
+      - name: Install Android 17 SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          sdkmanager "platforms;android-37.0"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+
+          # Compatibility alias for tools expecting android-37
+          if [ -d "$SDK_ROOT/platforms/android-37.0" ] && \
+             [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
+            ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
+          fi
 
       - name: Extract NEXUS project
         shell: bash
@@ -43,8 +52,8 @@ jobs:
 
           ZIP_FILE="NEXUS-Android-Project-Liquid-Glass.zip"
 
-          if [[ ! -f "$ZIP_FILE" ]]; then
-            echo "::error::Project ZIP not found"
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "::error::NEXUS project ZIP not found"
             exit 1
           fi
 
@@ -55,8 +64,8 @@ jobs:
             find "$RUNNER_TEMP/nexus-source" -type f -name gradlew
           )
 
-          if [[ "${#WRAPPERS[@]}" -ne 1 ]]; then
-            echo "::error::Expected exactly one gradlew file"
+          if [ "${#WRAPPERS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one Gradle wrapper"
             exit 1
           fi
 
@@ -64,6 +73,7 @@ jobs:
           PROJECT_DIR="$(dirname "$GRADLEW")"
 
           chmod +x "$GRADLEW"
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
@@ -73,6 +83,20 @@ jobs:
         run: |
           cd "$PROJECT_DIR"
           ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK_DIR="$PROJECT_DIR/app/build/outputs/apk/debug"
+
+          if ! compgen -G "$APK_DIR/*.apk" > /dev/null; then
+            echo "::error::APK was not generated"
+            exit 1
+          fi
+
+          ls -lh "$APK_DIR"/*.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
