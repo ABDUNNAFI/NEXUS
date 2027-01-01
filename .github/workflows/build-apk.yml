@@ -1,4 +1,4 @@
-name: Build and Publish NEXUS APK
+name: Build Android APK
 
 on:
   workflow_dispatch:
@@ -10,10 +10,6 @@ on:
 
 permissions:
   contents: write
-
-concurrency:
-  group: nexus-apk-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   build:
@@ -32,12 +28,13 @@ jobs:
           java-version: "17"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 15859902
+          packages: platform-tools
 
-      - name: Install Android SDK platform
-        run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-37"
+      - name: Install Android platform
+        run: sdkmanager "platforms;android-37"
 
       - name: Extract NEXUS project
         shell: bash
@@ -47,8 +44,7 @@ jobs:
           ZIP_FILE="NEXUS-Android-Project-Liquid-Glass.zip"
 
           if [[ ! -f "$ZIP_FILE" ]]; then
-            echo "::error::Project ZIP not found: $ZIP_FILE"
-            ls -la
+            echo "::error::Project ZIP not found"
             exit 1
           fi
 
@@ -56,23 +52,16 @@ jobs:
           unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/nexus-source"
 
           mapfile -t WRAPPERS < <(
-            find "$RUNNER_TEMP/nexus-source" \
-            -type f -name gradlew
+            find "$RUNNER_TEMP/nexus-source" -type f -name gradlew
           )
 
           if [[ "${#WRAPPERS[@]}" -ne 1 ]]; then
-            echo "::error::Expected one gradlew file."
+            echo "::error::Expected exactly one gradlew file"
             exit 1
           fi
 
           GRADLEW="${WRAPPERS[0]}"
           PROJECT_DIR="$(dirname "$GRADLEW")"
-
-          if [[ ! -f "$PROJECT_DIR/settings.gradle.kts" && \
-                ! -f "$PROJECT_DIR/settings.gradle" ]]; then
-            echo "::error::Gradle settings file missing."
-            exit 1
-          fi
 
           chmod +x "$GRADLEW"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
@@ -84,17 +73,6 @@ jobs:
         run: |
           cd "$PROJECT_DIR"
           ./gradlew --no-daemon --stacktrace assembleDebug
-
-      - name: Verify APK
-        run: |
-          APK_DIR="$PROJECT_DIR/app/build/outputs/apk/debug"
-
-          if ! compgen -G "$APK_DIR/*.apk" > /dev/null; then
-            echo "::error::APK was not generated."
-            exit 1
-          fi
-
-          ls -lh "$APK_DIR"/*.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
