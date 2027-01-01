@@ -1,0 +1,113 @@
+name: Build and Publish NEXUS APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nexus-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-37"
+
+      - name: Extract NEXUS project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZIP_FILE="NEXUS-Android-Project-Liquid-Glass.zip"
+
+          if [[ ! -f "$ZIP_FILE" ]]; then
+            echo "::error::Project ZIP not found: $ZIP_FILE"
+            ls -la
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/nexus-source"
+          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/nexus-source"
+
+          mapfile -t WRAPPERS < <(
+            find "$RUNNER_TEMP/nexus-source" \
+            -type f -name gradlew
+          )
+
+          if [[ "${#WRAPPERS[@]}" -ne 1 ]]; then
+            echo "::error::Expected one gradlew file."
+            exit 1
+          fi
+
+          GRADLEW="${WRAPPERS[0]}"
+          PROJECT_DIR="$(dirname "$GRADLEW")"
+
+          if [[ ! -f "$PROJECT_DIR/settings.gradle.kts" && \
+                ! -f "$PROJECT_DIR/settings.gradle" ]]; then
+            echo "::error::Gradle settings file missing."
+            exit 1
+          fi
+
+          chmod +x "$GRADLEW"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build NEXUS APK
+        run: |
+          cd "$PROJECT_DIR"
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK
+        run: |
+          APK_DIR="$PROJECT_DIR/app/build/outputs/apk/debug"
+
+          if ! compgen -G "$APK_DIR/*.apk" > /dev/null; then
+            echo "::error::APK was not generated."
+            exit 1
+          fi
+
+          ls -lh "$APK_DIR"/*.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: NEXUS ${{ github.ref_name }}
+          generate_release_notes: true
+          files: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
