@@ -1,6 +1,6 @@
 name: Build Android APK
 
-on:
+‘on’:
 workflow_dispatch:
 push:
 branches:
@@ -49,18 +49,15 @@ steps:
         find . -maxdepth 1 -type f -iname '*.zip'
       )
       if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
-        echo "::error::Expected exactly one project ZIP in repository root."
+        echo "::error::Expected exactly one project ZIP."
         ls -lah
         exit 1
       fi
       ZIP_FILE="${ZIP_FILES[0]}"
-      echo "Found project archive: $ZIP_FILE"
       mkdir -p "$RUNNER_TEMP/nexus-source"
-      unzip -q "$ZIP_FILE" \
-        -d "$RUNNER_TEMP/nexus-source"
+      unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/nexus-source"
       mapfile -t WRAPPERS < <(
-        find "$RUNNER_TEMP/nexus-source" \
-          -type f -name gradlew
+        find "$RUNNER_TEMP/nexus-source" -type f -name gradlew
       )
       if [ "${#WRAPPERS[@]}" -ne 1 ]; then
         echo "::error::Expected exactly one Gradle wrapper."
@@ -75,32 +72,22 @@ steps:
       fi
       chmod +x "$GRADLEW"
       echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-      echo "NEXUS project found successfully."
   - name: Set up Gradle
     uses: gradle/actions/setup-gradle@v4
   - name: Build NEXUS APK
-    shell: bash
     run: |
       set -euo pipefail
       cd "$PROJECT_DIR"
-      ./gradlew \
-        --no-daemon \
-        --stacktrace \
-        assembleDebug
+      ./gradlew --no-daemon --stacktrace assembleDebug
   - name: Verify APK
-    shell: bash
     run: |
       set -euo pipefail
       APK_DIR="$PROJECT_DIR/app/build/outputs/apk/debug"
-      mapfile -t APKS < <(
-        find "$APK_DIR" -maxdepth 1 -type f -name '*.apk'
-      )
-      if [ "${#APKS[@]}" -eq 0 ]; then
+      if ! compgen -G "$APK_DIR/*.apk" > /dev/null; then
         echo "::error::No APK generated."
         exit 1
       fi
-      echo "NEXUS APK successfully generated:"
-      ls -lh "${APKS[@]}"
+      ls -lh "$APK_DIR"/*.apk
   - name: Upload NEXUS APK
     uses: actions/upload-artifact@v4
     with:
@@ -108,7 +95,7 @@ steps:
       path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
       if-no-files-found: error
       retention-days: 30
-  - name: Publish public GitHub Release
+  - name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
     uses: softprops/action-gh-release@v2
     with:
